@@ -283,7 +283,7 @@ export const ROAD_GLSL = Object.freeze({
 // The game's space (x right, y up, z ahead, relative to the eye's depth), mirrored into the engine's on the way to the screen.
 
 const GLSL_SNOW_VERT = `${GLSL_ROAD_COMMON}
-uniform mat4 uPrevVP;    // the view-projection STREAK seconds ago (engine frame)
+uniform mat4 uPrevView;  // the camera's view STREAK seconds ago (engine frame): projected with the same projection as now
 uniform vec2 uRes;       // the drawing buffer, in pixels
 uniform vec3 uA;         // time, device pixel ratio, gain
 uniform vec3 uWin;       // the window's length, how far it starts behind the eye, how far you see
@@ -404,7 +404,7 @@ void main() {
   mat4 vp = projectionMatrix * viewMatrix;
   vec4 ca = vp * vec4(-pNow.x, pNow.y, pNow.z, 1.0);
   if (ca.w < 0.15) { none(); return; }
-  vec4 cb = uPrevVP * vec4(-pThen.x, pThen.y, pThen.z, 1.0);
+  vec4 cb = projectionMatrix * uPrevView * vec4(-pThen.x, pThen.y, pThen.z, 1.0);
   if (cb.w < 0.15) cb = ca;
   vec2 A = (ca.xy / ca.w * 0.5 + 0.5) * res;
   vec2 B = (cb.xy / cb.w * 0.5 + 0.5) * res;
@@ -449,9 +449,9 @@ void main() {
   float tail = 0.2 + 0.8 * clamp((vQ.x + hl) / max(2.0 * hl, 1e-3), 0.0, 1.0);
   float core = exp(-(d * d) / (0.72 * rad * rad));
   float a = min(1.0, vF.z * (core + 0.08 * exp(-d / (rad * 1.3))) * tail);
-  // Ice-white, the aurora's tint in it, blazing warm where the headlights are on it.
-  vec3 c = vF.w * (vec3(0.86, 0.94, 1.0) + uTint * 0.35);
-  c = min(c, vec3(1.6));
+  // The original blends premultiplied: colour lum * a over what is behind, by a * 0.85. As straight alpha that is the colour
+  // lum / 0.85 at a * 0.85, which comes to exactly the same.
+  vec3 c = vec3(vF.w / 0.85);
   if (OUTPUT_SRGB) c = mix(c * 12.92, 1.055 * pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
   gl_FragColor = vec4(c, a * 0.85);
 }`;
@@ -793,7 +793,7 @@ fn none() -> VO {
   let vp = object.projectionMatrix * object.viewMatrix;
   let ca = vp * vec4f(-pNow.x, pNow.y, pNow.z, 1.0);
   if (ca.w < 0.15) { return none(); }
-  var cb = material.uPrevVP * vec4f(-pThen.x, pThen.y, pThen.z, 1.0);
+  var cb = object.projectionMatrix * material.uPrevView * vec4f(-pThen.x, pThen.y, pThen.z, 1.0);
   if (cb.w < 0.15) { cb = ca; }
   let A = (ca.xy / ca.w * 0.5 + 0.5) * res;
   let B = (cb.xy / cb.w * 0.5 + 0.5) * res;
@@ -833,8 +833,7 @@ fn none() -> VO {
   let tail = 0.2 + 0.8 * clamp((in.q.x + hl) / max(2.0 * hl, 1e-3), 0.0, 1.0);
   let core = exp(-(d * d) / (0.72 * rad * rad));
   let a = min(1.0, in.f.z * (core + 0.08 * exp(-d / (rad * 1.3))) * tail);
-  var c = in.f.w * (vec3f(0.86, 0.94, 1.0) + material.uTint * 0.35);
-  c = min(c, vec3f(1.6));
+  var c = vec3f(in.f.w / 0.85);
   if (OUTPUT_SRGB) { c = srgbOut(c); }
   return vec4f(c, a * 0.85);
 }`;

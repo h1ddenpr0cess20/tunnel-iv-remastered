@@ -105,7 +105,8 @@ export async function createWorld(host, { particles = 40000, reduceMotion = fals
     prevCam.position.set(...state.was.eye);
     prevCam.lookAt(...state.was.target);
     prevCam.updateMatrixWorld();
-    su.uPrevVP.value.multiplyMatrices(cam.projectionMatrix, prevCam.matrixWorldInverse);
+    // (Only the view: the projection is whichever the backend draws with, WebGPU's flipped one included, and both ends of a streak must use it.)
+    su.uPrevView.value.copy(prevCam.matrixWorldInverse);
   };
   const hlAt = (F, p) => add(F.o, add(add(scale(F.fx, p[0]), scale(F.fy, p[1])), scale(F.fz, p[2])));
   const lampMatrix = (m, lamps) => {
@@ -167,7 +168,9 @@ export async function createWorld(host, { particles = 40000, reduceMotion = fals
       su.uHLAt.value.set(...hlAt(F, HEADLIGHTS.at));
       su.uHLDir.value.set(...hlDir);
       su.uHLRight.value.set(...F.fx);
-      su.uHLHalf.value.set(HEADLIGHTS.spread, 0.0, 0);
+      // The amber beacon going round, as the original had it: it lights the flakes near the cab.
+      const beacon = Math.pow(Math.max(0, Math.sin(S.T * Math.PI * 2 * 0.9)), 6);
+      su.uHLHalf.value.set(HEADLIGHTS.spread, beacon, 0);
       su.uTO.value.set(...F.o); su.uTX.value.set(...F.fx); su.uTY.value.set(...F.fy); su.uTZ.value.set(...F.fz);
       su.uTint.value.set(sky.light.sky.r, sky.light.sky.g, sky.light.sky.b);
       state.was = { eye: mirror(cam.was.eye), target: mirror(cam.was.target), up: mirror(cam.was.up) };

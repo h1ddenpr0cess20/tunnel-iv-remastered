@@ -27,7 +27,7 @@ export function createSnow(GFX, count = 40000) {
   const uniforms = {
     uPh: { value: new GFX.Matrix4() }, uK: { value: new GFX.Matrix4() },
     uView: { value: V3() }, uRoad: { value: V3() },
-    uPrevVP: { value: new GFX.Matrix4() },
+    uPrevView: { value: new GFX.Matrix4() },
     uRes: { value: new GFX.Vector2(1, 1) },
     uA: { value: V3(0, 1, 1) },
     uWin: { value: V3(WINDOW, NEAR, FAR) },
