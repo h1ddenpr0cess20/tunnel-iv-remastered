@@ -10,7 +10,7 @@ import { Sound, store } from './sound.js';
 const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
 const params = new URLSearchParams(location.search);
-let particles = Number(params.get('particles')) || (coarse ? 20000 : 40000);
+let particles = Number(params.get('particles')) || (coarse ? 30000 : 70000);
 
 const hud = createHud(store);
 hud.sound(Sound.muted);
@@ -90,7 +90,7 @@ async function boot() {
       frames++;
       if (dt > 1 / 40) slow++;
       if (frames >= 90) {
-        if (slow > 45) world.snow.setDensity(world.snow.uniforms.uTime.value.z * 0.8);
+        if (slow > 45) world.snow.setCount(world.snow.drawn * 0.8);
         frames = 0; slow = 0;
       }
     }

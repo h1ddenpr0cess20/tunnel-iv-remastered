@@ -21,7 +21,7 @@ rules, the same song. What you look at is new.
 - **The aurora borealis** is where the black-and-white swirl was. The sky is a shader (`src/scene/shaders.js`, in GLSL and in WGSL):
   stars, and three curtains of vertical rays that fold, drift and brighten in waves, green low down and violet above, seen
   through the storm. Its light is what lights the snow.
-- **Colour, and a real whiteout.** A thick haze lit from within by the aurora, blowing snow streaked past you, headlights that cut a
+- **Colour, and a real whiteout.** A thick haze lit from within by the aurora, the original's blizzard (a window of road ahead that scrolls towards you as you drive, the flakes following its bends, each streaked as the camera saw it a moment ago) and the plume thrown off your blade, headlights that cut a
   path down the road, tail lights and hazards glowing through it. Everything on the road fades into the storm with distance:
   the engine's new `Scene.fog` (`FogExp2`) does it for the models, the road's own shader for the road.
 - **The engine's robots**, in traffic-cone orange with their own trim in white, each with the engine's new **metal snow shovel**
@@ -54,7 +54,7 @@ ln -sfn ../madness-engine node_modules/madness-engine
 ```
 
 Needs WebGPU or WebGL 2 (any current browser). `?renderer=webgl` or `?renderer=webgpu` pins one, and `?particles=40000` sets how
-much snow there is (it starts at 40,000, or 20,000 on phones, and thins itself out if frames run slow).
+much snow there is (it starts at 70,000, or 30,000 on phones, and thins itself out if frames run slow).
 
 ## Controls
 

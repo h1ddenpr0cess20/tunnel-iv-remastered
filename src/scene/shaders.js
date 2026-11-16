@@ -273,73 +273,187 @@ export const ROAD_GLSL = Object.freeze({
 });
 
 // ---- the snow
+//
+// The original's blizzard, ported (tunnel-iv/src/shaders/particles.wgsl): every flake is made up from its index alone. The
+// blizzard fills a window of road ahead of you, each flake falling and blown across by the wind and following the road's own bends,
+// repeating every window's length: you drive through them, so they stream at you. The plume is thrown up off the top of your blade,
+// mostly away to the right, and left behind as you drive on. Each is a short streak from where it is now to where it was STREAK seconds
+// ago *as the camera then saw it*, drawn straight in screen space.
+//
+// The game's space (x right, y up, z ahead, relative to the eye's depth), mirrored into the engine's on the way to the screen.
 
-const GLSL_SNOW_VERT = `
-uniform vec3 uTime;      // seconds, fall speed, how thick it is (0..1)
-uniform vec3 uWind;      // the wind's x, y, z (engine frame)
-uniform vec3 uDrift;     // how far the wind has carried the flakes sideways and the fall brought them down, in metres
-uniform vec3 uCamVel;    // how fast you are going (engine frame)
-uniform vec3 uBox;       // the box the flakes live in: wide, tall, deep
-uniform vec3 uAhead;     // where its middle is, ahead of the camera (horizontal)
-uniform vec3 uPixel;     // how much a pixel spans at a metre, the streak's length in seconds, the least size in pixels
-uniform vec3 uHL0;
-uniform vec3 uHLDir;
-uniform vec3 uHL;
-uniform vec3 uTint;      // the aurora's colour on the flakes
-varying vec2 vC;
-varying float vA;
-varying vec3 vCol;
+const GLSL_SNOW_VERT = `${GLSL_ROAD_COMMON}
+uniform mat4 uPrevVP;    // the view-projection STREAK seconds ago (engine frame)
+uniform vec2 uRes;       // the drawing buffer, in pixels
+uniform vec3 uA;         // time, device pixel ratio, gain
+uniform vec3 uWin;       // the window's length, how far it starts behind the eye, how far you see
+uniform vec3 uWindOff;   // where the window is (s - near, wrapped), how far the wind has blown now, and STREAK ago
+uniform vec3 uCount;     // flakes, how many are blizzard, how many are plume
+uniform vec3 uOpt;       // focal length in pixels, the longest streak in pixels, STREAK
+uniform vec3 uTruck;     // speed, snow on the blade, headlights on
+uniform vec3 uHLAt;      // the middle of your headlights
+uniform vec3 uHLDir;     // which way they point
+uniform vec3 uHLRight;   // your truck's right
+uniform vec3 uHLHalf;    // half the gap between the headlights, the beacon, unused
+uniform vec3 uTO;        // your truck's frame: where it is
+uniform vec3 uTX;
+uniform vec3 uTY;
+uniform vec3 uTZ;
+varying vec2 vQ;
+flat varying vec4 vF;
+
+const float SPAN = 26.0;
+const float HIGH = 13.0;
+const float BLADE_Z = 2.3;
+const float BLADE_W = 1.9;
+const float BLADE_YAW = 0.26;
+
+uint pcg(uint v) {
+  uint s = v * 747796405u + 2891336453u;
+  uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+float rnd(uint v) { return float(pcg(v)) / 4294967296.0; }
+float wrapf(float v, float span) { return v - span * floor(v / span); }
+
+float headlights(vec3 p) {
+  float k = 0.0;
+  for (int s = 0; s < 2; s++) {
+    float side = s == 0 ? -1.0 : 1.0;
+    vec3 d = p - (uHLAt + uHLRight * side * uHLHalf.x);
+    float dist = max(length(d), 0.01);
+    k += smoothstep(0.84, 0.95, dot(d / dist, uHLDir)) / (1.0 + dist * dist * 0.006);
+  }
+  return k * uTruck.z;
+}
+
+// A flake of the plume \`age\` seconds after it left the blade, in your truck's frame.
+vec3 thrown(uint h, float age) {
+  float speed = uTruck.x;
+  float lx = (rnd(h + 3u) * 2.0 - 1.0) * BLADE_W;
+  float x0 = lx * cos(BLADE_YAW);
+  float z0 = BLADE_Z + 0.45 - lx * sin(BLADE_YAW);
+  bool powder = rnd(h + 9u) < 0.3;
+  float along = 0.5 + 0.5 * lx / BLADE_W;
+  float vx = (0.3 + 4.5 * rnd(h + 4u)) * (0.25 + along) - 0.6 * rnd(h + 8u);
+  float vy = 1.0 + 4.5 * rnd(h + 5u);
+  float vz = speed * (0.1 + 0.3 * rnd(h + 6u));
+  float drag = 2.0;
+  if (powder) { drag = 5.0; vy *= 0.7; vx *= 0.6; }
+  float fwd = vz * (1.0 - exp(-drag * age)) / drag;
+  float g = powder ? 1.5 : 5.0;
+  return vec3(x0 + vx * (1.0 - exp(-drag * 0.4 * age)) / (drag * 0.4), 1.15 + vy * age - 0.5 * g * age * age, z0 + fwd - speed * age);
+}
+vec3 truck(vec3 p) { return uTO + uTX * p.x + uTY * p.y + uTZ * p.z; }
+
+void none() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vQ = vec2(0.0); vF = vec4(0.0); }
+
 void main() {
-  vec3 seed = position;
-  vec2 corner = normal.xy;     // x across (−1..1), y along (0 head, 1 tail)
-  vec2 rnd = uv;
-  float slow = 0.7 + 0.6 * rnd.x;
-  vec3 vel = vec3(uWind.x, -uTime.y * slow, uWind.z);
-  vec3 centre = cameraPosition + uAhead;
-  vec3 q = seed * uBox + vec3(uDrift.x, -uDrift.y * slow, uDrift.z);
-  vec3 rel = mod(q - centre, uBox) - uBox * 0.5;
-  vec3 p = centre + rel;
-  // Fading out at the box's edges, and thinning out: only some of the flakes are there at all.
-  vec3 edge = abs(rel) / (uBox * 0.5);
-  float fade = (1.0 - smoothstep(0.7, 1.0, edge.x)) * (1.0 - smoothstep(0.7, 1.0, edge.y)) * (1.0 - smoothstep(0.6, 1.0, edge.z));
-  float keep = step(rnd.y, uTime.z);
-  vec3 toP = p - cameraPosition;
-  float dist = length(toP);
-  vec3 view = toP / max(dist, 0.001);
-  // How it moves past you, and so how long a streak it leaves.
-  vec3 rv = vel - uCamVel;
-  vec3 tail = p - rv * uPixel.y;
-  vec3 axis = tail - p;
-  float alen = length(axis);
-  vec3 adir = alen > 1e-4 ? axis / alen : vec3(0.0, -1.0, 0.0);
-  vec3 side = normalize(cross(adir, view) + vec3(1e-5, 0.0, 0.0));
-  float size = (0.012 + 0.02 * rnd.x * rnd.x) * (1.0 + 0.3 * rnd.y);
-  float least = dist * uPixel.x * uPixel.z;
-  float w = max(size, least);
-  vec3 at = mix(p, tail, corner.y) + side * corner.x * w;
-  // Near flakes bright, far ones dim into the storm: depth you can read, with the streaks all pointing back down the road.
-  vA = fade * keep * mix(0.7, 0.4, rnd.x) * min(1.0, size / w + 0.25) * (0.25 + 0.75 * exp(-dist * 0.045));
-  vC = vec2(corner.x, corner.y);
-  // The headlights catch the flakes in their cones; the aurora tints the rest.
-  vec3 d = p - uHL0;
-  float hd = length(d);
-  float cone = smoothstep(uHL.y, uHL.y + 0.07, dot(d / max(hd, 0.01), uHLDir));
-  float lit = cone / (1.0 + hd * hd * 0.0025) * uHL.x;
-  vCol = vec3(0.8, 0.9, 1.0) + uTint * 0.5 + vec3(1.0, 0.94, 0.82) * lit * 2.2;
-  gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(at, 1.0);
+  vec2 res = uRes;
+  float W = uWin.x;
+  float t = uA.x;
+  uint nFall = uint(uCount.y + 0.5);
+  float tau = uOpt.z;
+  vec2 cn = normal.xy;
+  uint ii = uint(normal.z + 0.5);
+
+  vec3 pNow;
+  vec3 pThen;
+  float size;
+  float lum;
+  float I = 1.0;
+  if (ii < nFall) {
+    // The blizzard.
+    uint h = ii * 8u + 17u;
+    float zoff = rnd(h) * W - uWindOff.x;
+    if (zoff < 0.0) zoff += W;
+    float z = zoff - uWin.y;
+    float x0 = rnd(h + 1u) * SPAN;
+    float y0 = rnd(h + 2u) * HIGH;
+    float fall = 0.7 + 1.1 * rnd(h + 5u);
+    float blow = 0.6 + 0.7 * rnd(h + 6u);
+    float fl = rnd(h + 7u) * TAU;
+    vec2 c = centre(z);
+    float xn = wrapf(x0 + uWindOff.y * blow + 0.25 * sin(t * 1.7 + fl), SPAN) - SPAN * 0.5;
+    float yn = wrapf(y0 - t * fall + 0.15 * sin(t * 2.3 + fl * 1.3), HIGH);
+    float xt = wrapf(x0 + uWindOff.z * blow + 0.25 * sin((t - tau) * 1.7 + fl), SPAN) - SPAN * 0.5;
+    float yt = wrapf(y0 - (t - tau) * fall + 0.15 * sin((t - tau) * 2.3 + fl * 1.3), HIGH);
+    if (abs(xt - xn) > 2.0 || abs(yt - yn) > 2.0) { xt = xn; yt = yn; }
+    pNow = vec3(c + vec2(xn, yn), z);
+    pThen = vec3(c + vec2(xt, yt), z);
+    size = 0.007 + 0.016 * pow(rnd(h + 3u), 2.0);
+    lum = 0.95 + 0.2 * rnd(h + 4u);
+    I = smoothstep(1.2, 2.2, z);
+  } else {
+    // The plume off the blade.
+    uint j = ii - nFall;
+    uint h = j * 16u + 3000017u;
+    if (rnd(h + 2u) > uTruck.y) { none(); return; }
+    float life = rnd(h + 9u) < 0.3 ? 1.5 + rnd(h) : 0.7 + 0.7 * rnd(h);
+    float age = fract(t / life + rnd(h + 1u)) * life;
+    vec3 a = thrown(h, age);
+    if (a.y < 0.0) { none(); return; }
+    pNow = truck(a);
+    pThen = truck(thrown(h, max(age - tau, 0.0)) - vec3(0.0, 0.0, uTruck.x * min(tau, age)));
+    size = rnd(h + 9u) < 0.3 ? 0.05 + 0.06 * rnd(h + 10u) : 0.012 + 0.03 * rnd(h + 10u);
+    lum = 0.85;
+    I = (rnd(h + 9u) < 0.3 ? 0.35 : 1.0) * smoothstep(0.0, 0.08, age) * (1.0 - smoothstep(0.6, 1.0, age / life));
+    I *= smoothstep(0.9, 1.6, dot(pNow - uTO, uTZ));
+  }
+
+  mat4 vp = projectionMatrix * viewMatrix;
+  vec4 ca = vp * vec4(-pNow.x, pNow.y, pNow.z, 1.0);
+  if (ca.w < 0.15) { none(); return; }
+  vec4 cb = uPrevVP * vec4(-pThen.x, pThen.y, pThen.z, 1.0);
+  if (cb.w < 0.15) cb = ca;
+  vec2 A = (ca.xy / ca.w * 0.5 + 0.5) * res;
+  vec2 B = (cb.xy / cb.w * 0.5 + 0.5) * res;
+
+  // Lit by your headlights and the beacon going round; fading into the storm.
+  lum *= 0.85 + 2.6 * headlights(pNow) + 0.4 * uHLHalf.y * exp(-ca.w * 0.15);
+  float fade = 1.0 - smoothstep(uWin.z * 0.25, uWin.z * 0.85, ca.w);
+  // Right in front of the glass they are out of focus: bigger, fainter.
+  float blur = 1.0 + 3.0 * (1.0 - smoothstep(1.5, 4.5, ca.w));
+  float rTrue = size * uOpt.x / ca.w * blur;
+  float minR = 0.7 * uA.y;
+  float rad = clamp(rTrue, minR, 9.0 * uA.y);
+  I = I * fade * uA.z * min(1.0, (rTrue * rTrue) / (rad * rad)) / (blur * blur);
+  if (I < 0.004) { none(); return; }
+
+  vec2 d = A - B;
+  float len = length(d);
+  if (len > uOpt.y) { d = d * (uOpt.y / len); len = uOpt.y; }
+  vec2 dir = len > 0.01 ? d / max(len, 1e-4) : vec2(1.0, 0.0);
+  vec2 perp = vec2(-dir.y, dir.x);
+  I = I * mix(1.0, (2.0 * rad) / (2.0 * rad + len), 0.6);
+
+  float ext = 2.5 * rad + 1.0;
+  float hl = len * 0.5;
+  float along = cn.x * (hl + ext);
+  float across = cn.y * ext;
+  vec2 px = A - d * 0.5 + dir * along + perp * across;
+  gl_Position = vec4(px / res * 2.0 - 1.0, clamp(ca.z / ca.w, -1.0, 1.0), 1.0);
+  vQ = vec2(along, across);
+  vF = vec4(hl, rad, I, lum);
 }`;
 
 const GLSL_SNOW_FRAG = `
-varying vec2 vC;
-varying float vA;
-varying vec3 vCol;
+uniform vec3 uTint;
+varying vec2 vQ;
+flat varying vec4 vF;
 void main() {
-  float across = 1.0 - vC.x * vC.x;
-  float along = smoothstep(0.0, 0.25, vC.y) * (1.0 - smoothstep(0.55, 1.0, vC.y));
-  float a = across * (0.35 + 0.65 * along) * vA;
-  vec3 c = vCol;
+  float hl = vF.x;
+  float rad = vF.y;
+  float d = length(vec2(max(abs(vQ.x) - hl, 0.0), vQ.y));
+  // Brightest at the head of the streak, where it is now, fading to its tail.
+  float tail = 0.2 + 0.8 * clamp((vQ.x + hl) / max(2.0 * hl, 1e-3), 0.0, 1.0);
+  float core = exp(-(d * d) / (0.72 * rad * rad));
+  float a = min(1.0, vF.z * (core + 0.08 * exp(-d / (rad * 1.3))) * tail);
+  // Ice-white, the aurora's tint in it, blazing warm where the headlights are on it.
+  vec3 c = vF.w * (vec3(0.86, 0.94, 1.0) + uTint * 0.35);
+  c = min(c, vec3(1.6));
   if (OUTPUT_SRGB) c = mix(c * 12.92, 1.055 * pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
-  gl_FragColor = vec4(c, a);
+  gl_FragColor = vec4(c, a * 0.85);
 }`;
 
 export const SNOW_GLSL = Object.freeze({ vertex: GLSL_SNOW_VERT, fragment: GLSL_SNOW_FRAG });
@@ -565,61 +679,164 @@ fn glow(p: vec3f, n: vec3f, lamps: mat4x4f, colour: vec3f) -> vec3f {
 
 export const ROAD_WGSL = WGSL_ROAD;
 
-const WGSL_SNOW = `
+const WGSL_SNOW = `${WGSL_ROAD_COMMON}
+fn srgbOut(c: vec3f) -> vec3f { let k = clamp(c, vec3f(0.0), vec3f(1.0)); return mix(c * 12.92, 1.055 * pow(k, vec3f(1.0 / 2.4)) - 0.055, step(vec3f(0.0031308), c)); }
+const SPAN = 26.0;
+const HIGH = 13.0;
+const BLADE_Z = 2.3;
+const BLADE_W = 1.9;
+const BLADE_YAW = 0.26;
+const TAU = 6.2831853;
+
 struct VO {
   @builtin(position) position: vec4f,
-  @location(0) c: vec2f,
-  @location(1) a: f32,
-  @location(2) col: vec3f,
+  @location(0) q: vec2f,
+  @location(1) @interpolate(flat) f: vec4f,
 };
 
-@vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f) -> VO {
-  let seed = position;
-  let corner = normal.xy;
-  let rnd = uv;
-  let slow = 0.7 + 0.6 * rnd.x;
-  let vel = vec3f(material.uWind.x, -material.uTime.y * slow, material.uWind.z);
-  let centre = object.cameraPosition + material.uAhead;
-  let q = seed * material.uBox + vec3f(material.uDrift.x, -material.uDrift.y * slow, material.uDrift.z);
-  let d0 = q - centre;
-  let rel = d0 - material.uBox * floor(d0 / material.uBox) - material.uBox * 0.5;
-  let p = centre + rel;
-  let edge = abs(rel) / (material.uBox * 0.5);
-  let fade = (1.0 - smoothstep(0.7, 1.0, edge.x)) * (1.0 - smoothstep(0.7, 1.0, edge.y)) * (1.0 - smoothstep(0.6, 1.0, edge.z));
-  let keep = step(rnd.y, material.uTime.z);
-  let toP = p - object.cameraPosition;
-  let dist = length(toP);
-  let view = toP / max(dist, 0.001);
-  let rv = vel - material.uCamVel;
-  let tail = p - rv * material.uPixel.y;
-  let axis = tail - p;
-  let alen = length(axis);
-  var adir = vec3f(0.0, -1.0, 0.0);
-  if (alen > 1e-4) { adir = axis / alen; }
-  let side = normalize(cross(adir, view) + vec3f(1e-5, 0.0, 0.0));
-  let size = (0.012 + 0.02 * rnd.x * rnd.x) * (1.0 + 0.3 * rnd.y);
-  let least = dist * material.uPixel.x * material.uPixel.z;
-  let w = max(size, least);
-  let at = mix(p, tail, corner.y) + side * corner.x * w;
+fn pcg(v: u32) -> u32 {
+  let s = v * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+fn rnd(v: u32) -> f32 { return f32(pcg(v)) / 4294967296.0; }
+fn wrapf(v: f32, span: f32) -> f32 { return v - span * floor(v / span); }
+
+fn headlights(p: vec3f) -> f32 {
+  var k = 0.0;
+  for (var s = 0; s < 2; s++) {
+    let side = select(1.0, -1.0, s == 0);
+    let d = p - (material.uHLAt + material.uHLRight * side * material.uHLHalf.x);
+    let dist = max(length(d), 0.01);
+    k += smoothstep(0.84, 0.95, dot(d / dist, material.uHLDir)) / (1.0 + dist * dist * 0.006);
+  }
+  return k * material.uTruck.z;
+}
+
+fn thrown(h: u32, age: f32) -> vec3f {
+  let speed = material.uTruck.x;
+  let lx = (rnd(h + 3u) * 2.0 - 1.0) * BLADE_W;
+  let x0 = lx * cos(BLADE_YAW);
+  let z0 = BLADE_Z + 0.45 - lx * sin(BLADE_YAW);
+  let powder = rnd(h + 9u) < 0.3;
+  let along = 0.5 + 0.5 * lx / BLADE_W;
+  var vx = (0.3 + 4.5 * rnd(h + 4u)) * (0.25 + along) - 0.6 * rnd(h + 8u);
+  var vy = 1.0 + 4.5 * rnd(h + 5u);
+  let vz = speed * (0.1 + 0.3 * rnd(h + 6u));
+  var drag = 2.0;
+  if (powder) { drag = 5.0; vy *= 0.7; vx *= 0.6; }
+  let fwd = vz * (1.0 - exp(-drag * age)) / drag;
+  let g = select(5.0, 1.5, powder);
+  return vec3f(x0 + vx * (1.0 - exp(-drag * 0.4 * age)) / (drag * 0.4), 1.15 + vy * age - 0.5 * g * age * age, z0 + fwd - speed * age);
+}
+fn truck(p: vec3f) -> vec3f { return material.uTO + material.uTX * p.x + material.uTY * p.y + material.uTZ * p.z; }
+
+fn none() -> VO {
   var o: VO;
-  o.a = fade * keep * mix(0.7, 0.4, rnd.x) * min(1.0, size / w + 0.25) * (0.25 + 0.75 * exp(-dist * 0.045));
-  o.c = vec2f(corner.x, corner.y);
-  let d = p - material.uHL0;
-  let hd = length(d);
-  let cone = smoothstep(material.uHL.y, material.uHL.y + 0.07, dot(d / max(hd, 0.01), material.uHLDir));
-  let lit = cone / (1.0 + hd * hd * 0.0025) * material.uHL.x;
-  o.col = vec3f(0.8, 0.9, 1.0) + material.uTint * 0.5 + vec3f(1.0, 0.94, 0.82) * lit * 2.2;
-  o.position = object.projectionMatrix * object.viewMatrix * object.modelMatrix * vec4f(at, 1.0);
+  o.position = vec4f(2.0, 2.0, 2.0, 1.0);
+  o.q = vec2f(0.0);
+  o.f = vec4f(0.0);
+  return o;
+}
+
+@vertex fn vs(@location(0) position: vec3f, @location(1) normal: vec3f) -> VO {
+  let res = material.uRes;
+  let W = material.uWin.x;
+  let t = material.uA.x;
+  let nFall = u32(material.uCount.y + 0.5);
+  let tau = material.uOpt.z;
+  let cn = normal.xy;
+  let ii = u32(normal.z + 0.5);
+
+  var pNow: vec3f;
+  var pThen: vec3f;
+  var size: f32;
+  var lum: f32;
+  var I = 1.0;
+  if (ii < nFall) {
+    let h = ii * 8u + 17u;
+    var zoff = rnd(h) * W - material.uWindOff.x;
+    if (zoff < 0.0) { zoff += W; }
+    let z = zoff - material.uWin.y;
+    let x0 = rnd(h + 1u) * SPAN;
+    let y0 = rnd(h + 2u) * HIGH;
+    let fall = 0.7 + 1.1 * rnd(h + 5u);
+    let blow = 0.6 + 0.7 * rnd(h + 6u);
+    let fl = rnd(h + 7u) * TAU;
+    let c = centre(z);
+    let xn = wrapf(x0 + material.uWindOff.y * blow + 0.25 * sin(t * 1.7 + fl), SPAN) - SPAN * 0.5;
+    let yn = wrapf(y0 - t * fall + 0.15 * sin(t * 2.3 + fl * 1.3), HIGH);
+    var xt = wrapf(x0 + material.uWindOff.z * blow + 0.25 * sin((t - tau) * 1.7 + fl), SPAN) - SPAN * 0.5;
+    var yt = wrapf(y0 - (t - tau) * fall + 0.15 * sin((t - tau) * 2.3 + fl * 1.3), HIGH);
+    if (abs(xt - xn) > 2.0 || abs(yt - yn) > 2.0) { xt = xn; yt = yn; }
+    pNow = vec3f(c + vec2f(xn, yn), z);
+    pThen = vec3f(c + vec2f(xt, yt), z);
+    size = 0.007 + 0.016 * pow(rnd(h + 3u), 2.0);
+    lum = 0.95 + 0.2 * rnd(h + 4u);
+    I = smoothstep(1.2, 2.2, z);
+  } else {
+    let j = ii - nFall;
+    let h = j * 16u + 3000017u;
+    if (rnd(h + 2u) > material.uTruck.y) { return none(); }
+    let life = select(0.7 + 0.7 * rnd(h), 1.5 + rnd(h), rnd(h + 9u) < 0.3);
+    let age = fract(t / life + rnd(h + 1u)) * life;
+    let a = thrown(h, age);
+    if (a.y < 0.0) { return none(); }
+    pNow = truck(a);
+    pThen = truck(thrown(h, max(age - tau, 0.0)) - vec3f(0.0, 0.0, material.uTruck.x * min(tau, age)));
+    size = select(0.012 + 0.03 * rnd(h + 10u), 0.05 + 0.06 * rnd(h + 10u), rnd(h + 9u) < 0.3);
+    lum = 0.85;
+    I = select(1.0, 0.35, rnd(h + 9u) < 0.3) * smoothstep(0.0, 0.08, age) * (1.0 - smoothstep(0.6, 1.0, age / life));
+    I *= smoothstep(0.9, 1.6, dot(pNow - material.uTO, material.uTZ));
+  }
+
+  let vp = object.projectionMatrix * object.viewMatrix;
+  let ca = vp * vec4f(-pNow.x, pNow.y, pNow.z, 1.0);
+  if (ca.w < 0.15) { return none(); }
+  var cb = material.uPrevVP * vec4f(-pThen.x, pThen.y, pThen.z, 1.0);
+  if (cb.w < 0.15) { cb = ca; }
+  let A = (ca.xy / ca.w * 0.5 + 0.5) * res;
+  let B = (cb.xy / cb.w * 0.5 + 0.5) * res;
+
+  lum *= 0.85 + 2.6 * headlights(pNow) + 0.4 * material.uHLHalf.y * exp(-ca.w * 0.15);
+  let fade = 1.0 - smoothstep(material.uWin.z * 0.25, material.uWin.z * 0.85, ca.w);
+  let blur = 1.0 + 3.0 * (1.0 - smoothstep(1.5, 4.5, ca.w));
+  let rTrue = size * material.uOpt.x / ca.w * blur;
+  let minR = 0.7 * material.uA.y;
+  let rad = clamp(rTrue, minR, 9.0 * material.uA.y);
+  I = I * fade * material.uA.z * min(1.0, (rTrue * rTrue) / (rad * rad)) / (blur * blur);
+  if (I < 0.004) { return none(); }
+
+  var d = A - B;
+  var len = length(d);
+  if (len > material.uOpt.y) { d = d * (material.uOpt.y / len); len = material.uOpt.y; }
+  let dir = select(vec2f(1.0, 0.0), d / max(len, 1e-4), len > 0.01);
+  let perp = vec2f(-dir.y, dir.x);
+  I = I * mix(1.0, (2.0 * rad) / (2.0 * rad + len), 0.6);
+
+  let ext = 2.5 * rad + 1.0;
+  let hl = len * 0.5;
+  let along = cn.x * (hl + ext);
+  let across = cn.y * ext;
+  let px = A - d * 0.5 + dir * along + perp * across;
+  var o: VO;
+  o.position = vec4f(px / res * 2.0 - 1.0, clamp(ca.z / ca.w, 0.0, 1.0), 1.0);
+  o.q = vec2f(along, across);
+  o.f = vec4f(hl, rad, I, lum);
   return o;
 }
 
 @fragment fn fs(in: VO) -> @location(0) vec4f {
-  let across = 1.0 - in.c.x * in.c.x;
-  let along = smoothstep(0.0, 0.25, in.c.y) * (1.0 - smoothstep(0.55, 1.0, in.c.y));
-  let a = across * (0.35 + 0.65 * along) * in.a;
-  var c = in.col;
-  if (OUTPUT_SRGB) { c = mix(c * 12.92, 1.055 * pow(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.4)) - 0.055, step(vec3f(0.0031308), c)); }
-  return vec4f(c, a);
+  let hl = in.f.x;
+  let rad = in.f.y;
+  let d = length(vec2f(max(abs(in.q.x) - hl, 0.0), in.q.y));
+  let tail = 0.2 + 0.8 * clamp((in.q.x + hl) / max(2.0 * hl, 1e-3), 0.0, 1.0);
+  let core = exp(-(d * d) / (0.72 * rad * rad));
+  let a = min(1.0, in.f.z * (core + 0.08 * exp(-d / (rad * 1.3))) * tail);
+  var c = in.f.w * (vec3f(0.86, 0.94, 1.0) + material.uTint * 0.35);
+  c = min(c, vec3f(1.6));
+  if (OUTPUT_SRGB) { c = srgbOut(c); }
+  return vec4f(c, a * 0.85);
 }`;
 
 export const SNOW_WGSL = WGSL_SNOW;

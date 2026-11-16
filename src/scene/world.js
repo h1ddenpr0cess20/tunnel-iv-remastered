@@ -1,10 +1,10 @@
 import * as GFX from 'madness-engine/gfx';
 import { createStage } from 'madness-engine/stage';
-import { FAR, SPAWN_D } from '../constants.js';
+import { FAR, STREAK } from '../constants.js';
 import { HEADLIGHTS } from '../game.js';
 import { createSky } from './sky.js';
 import { createTerrain } from './terrain.js';
-import { createSnow } from './snow.js';
+import { createSnow, windowOffset } from './snow.js';
 
 /** The game's x runs the other way from the engine's (its +x is the screen's right), so every point is mirrored on the way in. */
 export const mirror = (p) => [-p[0], p[1], p[2]];
@@ -72,7 +72,7 @@ export async function createWorld(host, { particles = 40000, reduceMotion = fals
   });
 
   const view = { fov: 60, aspect: 1 };
-  const state = { eye: [0, 2.5, 0], target: [0, 1, 10], up: [0, 1, 0] };
+  const state = { eye: [0, 2.5, 0], target: [0, 1, 10], up: [0, 1, 0], was: { eye: [0, 2.5, 0], target: [0, 1, 10], up: [0, 1, 0] } };
   stage.look = () => {
     const w = host.clientWidth || 1, h = host.clientHeight || 1;
     const aspect = w / h;
@@ -90,8 +90,23 @@ export async function createWorld(host, { particles = 40000, reduceMotion = fals
     view.fov = camera.fov; view.aspect = aspect;
   };
 
-  const wind = { x: 0, z: 0 };
-  const drift = { x: 0, y: 0, z: 0 };
+  let windAcc = 0;
+  const prevCam = new GFX.PerspectiveCamera(60, 1, 0.05, 620);
+  // The snow is drawn in screen space, from where each flake is to where it was a moment ago as the camera then saw it: it needs that
+  // camera's view and projection, and the size of the screen, which are only settled as the frame is drawn.
+  snow.mesh.onBeforeRender = (renderer, scene2, cam) => {
+    const su = snow.uniforms, w = renderer.domElement.width, h = renderer.domElement.height;
+    su.uRes.value.set(w, h);
+    su.uA.value.y = w / Math.max(1, host.clientWidth);
+    su.uOpt.value.set(h / 2 / Math.tan((cam.fov * Math.PI) / 360), h * 0.03, STREAK);
+    prevCam.fov = cam.fov; prevCam.aspect = cam.aspect; prevCam.near = cam.near; prevCam.far = cam.far;
+    prevCam.updateProjectionMatrix();
+    prevCam.up.set(...state.was.up);
+    prevCam.position.set(...state.was.eye);
+    prevCam.lookAt(...state.was.target);
+    prevCam.updateMatrixWorld();
+    su.uPrevVP.value.multiplyMatrices(cam.projectionMatrix, prevCam.matrixWorldInverse);
+  };
   const hlAt = (F, p) => add(F.o, add(add(scale(F.fx, p[0]), scale(F.fy, p[1])), scale(F.fz, p[2])));
   const lampMatrix = (m, lamps) => {
     const e = m.elements;
@@ -115,7 +130,8 @@ export async function createWorld(host, { particles = 40000, reduceMotion = fals
       // The lights: where your headlights are, in the engine's frame.
       const hlOn = S.mode === 'over' ? 0.6 : 1;
       const L = [-1, 1].map((side) => mirror(hlAt(F, [HEADLIGHTS.at[0] + side * HEADLIGHTS.spread, HEADLIGHTS.at[1], HEADLIGHTS.at[2]])));
-      const dir = mirror(hlAt({ o: [0, 0, 0], fx: F.fx, fy: F.fy, fz: F.fz }, HEADLIGHTS.dir));
+      const hlDir = hlAt({ o: [0, 0, 0], fx: F.fx, fy: F.fy, fz: F.fz }, HEADLIGHTS.dir);
+      const dir = mirror(hlDir);
       terrain.update(S.s, t);
       const U = terrain.uniforms;
       U.uHL0.value.set(...L[0]); U.uHL1.value.set(...L[1]); U.uHLDir.value.set(...dir);
@@ -138,25 +154,23 @@ export async function createWorld(host, { particles = 40000, reduceMotion = fals
       lampMatrix(U.uTail.value, lamps.filter((l) => l.tail));
       lampMatrix(U.uAmber.value, lamps.filter((l) => !l.tail));
 
-      // The weather.
+      // The weather: the original's blizzard and the plume off your blade (shaders.js), in game space.
       const step = S.paused ? 0 : dt;
       const windV = reduceMotion ? 1.5 : 4 + 3 * Math.sin(S.T * 0.11) + 1.5 * Math.sin(S.T * 0.37 + 1);
-      wind.x = windV * 0.55; wind.z = 0.2 * windV;
-      drift.x = (drift.x + wind.x * step) % 4000; drift.z = (drift.z + wind.z * step) % 4000; drift.y = (drift.y + 1.1 * step) % 4000;
+      windAcc = (windAcc + windV * step) % 26000;
       const su = snow.uniforms;
-      su.uTime.value.set(t, 1.1, density);
-      su.uWind.value.set(wind.x, 0, wind.z);
-      su.uDrift.value.set(drift.x, drift.y, drift.z);
-      // The truck's own velocity (it is the road that bends, but the truck goes along it).
-      const fwd = mirror([F.fz[0], F.fz[1], F.fz[2]]);
-      su.uCamVel.value.set(fwd[0] * S.speed, fwd[1] * S.speed, fwd[2] * S.speed);
-      const f = Math.hypot(fwd[0], fwd[2]) || 1;
-      su.uAhead.value.set((fwd[0] / f) * 15, 2.2, (fwd[2] / f) * 15);
-      const px = (2 * Math.tan(((view.fov * Math.PI) / 180) / 2)) / Math.max(host.clientHeight * Math.min(window.devicePixelRatio || 1, 2), 1);
-      // How long a streak is: the time a flake's motion past you is shown over, a little longer the faster you go.
-      su.uPixel.value.set(px, (0.026 + 0.0011 * S.speed) * (reduceMotion ? 0.3 : 1), 1.3);
-      su.uHL0.value.set(...L[0]); su.uHLDir.value.set(...dir); su.uHL.value.x = U.uHL.value.x;
+      su.uPh.value.copy(U.uPh.value);
+      su.uA.value.x = S.T % 3600;
+      su.uA.value.z = gain;
+      su.uWindOff.value.set(windowOffset(S.s), windAcc, windAcc - windV * STREAK);
+      su.uTruck.value.set(S.speed, S.load, hlOn);
+      su.uHLAt.value.set(...hlAt(F, HEADLIGHTS.at));
+      su.uHLDir.value.set(...hlDir);
+      su.uHLRight.value.set(...F.fx);
+      su.uHLHalf.value.set(HEADLIGHTS.spread, 0.0, 0);
+      su.uTO.value.set(...F.o); su.uTX.value.set(...F.fx); su.uTY.value.set(...F.fy); su.uTZ.value.set(...F.fz);
       su.uTint.value.set(sky.light.sky.r, sky.light.sky.g, sky.light.sky.b);
+      state.was = { eye: mirror(cam.was.eye), target: mirror(cam.was.target), up: mirror(cam.was.up) };
 
       // The engine's lights, for what is lit by them: the sky's colour, the moon-like key, the headlamps ahead.
       // (Cool and fairly neutral: the aurora tints it, but orange paint has to stay orange under it.)
