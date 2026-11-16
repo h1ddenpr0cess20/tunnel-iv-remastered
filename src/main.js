@@ -10,7 +10,7 @@ import { Sound, store } from './sound.js';
 const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
 const params = new URLSearchParams(location.search);
-let particles = Number(params.get('particles')) || (coarse ? 30000 : 60000);
+let particles = Number(params.get('particles')) || (coarse ? 20000 : 40000);
 
 const hud = createHud(store);
 hud.sound(Sound.muted);

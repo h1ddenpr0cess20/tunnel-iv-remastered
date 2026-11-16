@@ -31,7 +31,7 @@ export function createSnow(GFX, count = 40000) {
   const uniforms = {
     uTime: { value: V3(0, 1.1, 1) },
     uWind: { value: V3() }, uDrift: { value: V3() }, uCamVel: { value: V3() },
-    uBox: { value: V3(46, 16, 70) }, uAhead: { value: V3() },
+    uBox: { value: V3(34, 14, 48) }, uAhead: { value: V3() },
     uPixel: { value: V3(0.002, 0.025, 1.3) },
     uHL0: { value: V3() }, uHLDir: { value: V3(0, 0, 1) }, uHL: { value: V3(3.2, 0.93, 0) },
     uTint: { value: V3(0.1, 0.3, 0.25) },

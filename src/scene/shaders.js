@@ -317,7 +317,8 @@ void main() {
   float least = dist * uPixel.x * uPixel.z;
   float w = max(size, least);
   vec3 at = mix(p, tail, corner.y) + side * corner.x * w;
-  vA = fade * keep * mix(0.85, 0.5, rnd.x) * min(1.0, size / w + 0.25);
+  // Near flakes bright, far ones dim into the storm: depth you can read, with the streaks all pointing back down the road.
+  vA = fade * keep * mix(0.7, 0.4, rnd.x) * min(1.0, size / w + 0.25) * (0.25 + 0.75 * exp(-dist * 0.045));
   vC = vec2(corner.x, corner.y);
   // The headlights catch the flakes in their cones; the aurora tints the rest.
   vec3 d = p - uHL0;
@@ -601,7 +602,7 @@ struct VO {
   let w = max(size, least);
   let at = mix(p, tail, corner.y) + side * corner.x * w;
   var o: VO;
-  o.a = fade * keep * mix(0.85, 0.5, rnd.x) * min(1.0, size / w + 0.25);
+  o.a = fade * keep * mix(0.7, 0.4, rnd.x) * min(1.0, size / w + 0.25) * (0.25 + 0.75 * exp(-dist * 0.045));
   o.c = vec2f(corner.x, corner.y);
   let d = p - material.uHL0;
   let hd = length(d);

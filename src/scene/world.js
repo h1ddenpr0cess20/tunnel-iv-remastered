@@ -141,7 +141,7 @@ export async function createWorld(host, { particles = 40000, reduceMotion = fals
       // The weather.
       const step = S.paused ? 0 : dt;
       const windV = reduceMotion ? 1.5 : 4 + 3 * Math.sin(S.T * 0.11) + 1.5 * Math.sin(S.T * 0.37 + 1);
-      wind.x = windV; wind.z = 0.4 * windV;
+      wind.x = windV * 0.55; wind.z = 0.2 * windV;
       drift.x = (drift.x + wind.x * step) % 4000; drift.z = (drift.z + wind.z * step) % 4000; drift.y = (drift.y + 1.1 * step) % 4000;
       const su = snow.uniforms;
       su.uTime.value.set(t, 1.1, density);
@@ -151,9 +151,10 @@ export async function createWorld(host, { particles = 40000, reduceMotion = fals
       const fwd = mirror([F.fz[0], F.fz[1], F.fz[2]]);
       su.uCamVel.value.set(fwd[0] * S.speed, fwd[1] * S.speed, fwd[2] * S.speed);
       const f = Math.hypot(fwd[0], fwd[2]) || 1;
-      su.uAhead.value.set((fwd[0] / f) * 24, 2.5, (fwd[2] / f) * 24);
+      su.uAhead.value.set((fwd[0] / f) * 15, 2.2, (fwd[2] / f) * 15);
       const px = (2 * Math.tan(((view.fov * Math.PI) / 180) / 2)) / Math.max(host.clientHeight * Math.min(window.devicePixelRatio || 1, 2), 1);
-      su.uPixel.value.set(px, 0.025 * (reduceMotion ? 0.3 : 1), 1.4);
+      // How long a streak is: the time a flake's motion past you is shown over, a little longer the faster you go.
+      su.uPixel.value.set(px, (0.026 + 0.0011 * S.speed) * (reduceMotion ? 0.3 : 1), 1.3);
       su.uHL0.value.set(...L[0]); su.uHLDir.value.set(...dir); su.uHL.value.x = U.uHL.value.x;
       su.uTint.value.set(sky.light.sky.r, sky.light.sky.g, sky.light.sky.b);
 

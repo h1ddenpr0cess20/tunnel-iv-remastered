@@ -54,7 +54,7 @@ ln -sfn ../madness-engine node_modules/madness-engine
 ```
 
 Needs WebGPU or WebGL 2 (any current browser). `?renderer=webgl` or `?renderer=webgpu` pins one, and `?particles=40000` sets how
-much snow there is (it starts at 60,000, or 30,000 on phones, and thins itself out if frames run slow).
+much snow there is (it starts at 40,000, or 20,000 on phones, and thins itself out if frames run slow).
 
 ## Controls
 
