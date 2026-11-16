@@ -1,0 +1,18 @@
+{
+  "name": "neverending-tunnel-iv-remastered",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test \"test/**/*.test.js\""
+  },
+  "dependencies": {
+    "madness-engine": "github:h1ddenpr0cess20/madness-engine#claude/affectionate-edison-pckgip"
+  },
+  "devDependencies": {
+    "vite": "^7.1.0"
+  }
+}
