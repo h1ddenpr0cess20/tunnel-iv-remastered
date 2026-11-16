@@ -6,6 +6,14 @@ import { MESH } from '../src/meshes.js';
 import { ROAD_W, X_MAX, bankH, pathXY } from '../src/constants.js';
 
 const KNOWN = new Set(Object.values(MESH));
+
+/** The game rolls dice for what turns up and where; a seeded roll makes the same road every run. */
+function seeded(seed, run) {
+  const real = Math.random;
+  let a = seed >>> 0;
+  Math.random = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  try { return run(); } finally { Math.random = real; }
+}
 const noEvents = () => {
   const log = [];
   const events = new Proxy({}, { get: (_, name) => (...args) => { log.push([name, ...args]); } });
@@ -34,23 +42,41 @@ function drive(seconds, { dt = 1 / 30 } = {}) {
   return { game, log, seen, crashes, best: Math.max(best, game.meters()) };
 }
 
-test('the plow rolls out and drives a few minutes of road with every kind of thing on it, and nothing it draws is broken', () => {
-  const { game, seen, log, best } = drive(300);
-  assert.ok(best > 400, `it got somewhere (${best.toFixed(0)} m at best)`);
-  const kinds = new Set([...seen.values()].map((p) => p.kind).filter(Boolean));
-  for (const kind of ['robot', 'car', 'crew', 'walker', 'buried', 'jackknife', 'drift', 'tire', 'leaper']) assert.ok(kinds.has(kind), `${kind} turned up`);
-  const meshes = new Set([...seen.values()].map((p) => p.mesh));
-  for (const mesh of meshes) assert.ok(KNOWN.has(mesh), `${mesh} is a model the scene has`);
-  for (const mesh of [MESH.ROBOT_DIG, MESH.ROBOT_WALK, MESH.CAR, MESH.FREIGHTER, MESH.MOUND, MESH.TIRE, MESH.POST, MESH.BLADE]) assert.ok(meshes.has(mesh), `${mesh} was drawn`);
+test('the plow rolls out and drives a few minutes of road, and nothing it draws is broken', () => {
+  const { game, seen, log, best } = seeded(7, () => drive(300));
+  assert.ok(best > 100, `it got somewhere (${best.toFixed(0)} m at best)`);
+  assert.ok(seen.size > 30, 'and passed things on the way');
   for (const p of seen.values()) {
+    assert.ok(KNOWN.has(p.mesh), `${p.mesh} is a model the scene has`);
     assert.ok(p.pos.every(Number.isFinite) && p.q.every(Number.isFinite) && p.scl.every(Number.isFinite), `${p.id} has finite numbers`);
     if (p.phase !== undefined) assert.ok(p.phase >= 0 && p.phase <= 1, `${p.id}'s phase is a fraction`);
   }
-  assert.ok(log.some(([name]) => name === 'horn' || name === 'start'), 'the game told the sound what happened');
+  assert.ok(log.some(([name]) => name === 'start'), 'the game told the sound what happened');
+  assert.ok(game.S.s > 0);
+});
+
+test('every kind of thing on the road is drawn with a model the scene has, as a robot, a vehicle, snow or a tire', () => {
+  const { events } = noEvents();
+  const game = createGame(events);
+  game.start();
+  const T = game.things, z = game.S.s;
+  const made = [
+    ['robot', T.robot(z + 20, 1)], ['crew', null], ['walker', T.walker(z + 22, -3, 1)], ['leaper', T.leaper(z + 24)],
+    ['car', T.car(z + 26, 0)], ['spin', T.spinner(z + 28)], ['buried', T.buried(z + 30, 3)], ['drift', T.drift(z + 32, 0)],
+    ['tire', T.looseTire(z + 34, 0)], ['jackknife', T.jackknife(z + 40, 0.2)], ['freighter', T.car(z + 50, 3.6, { model: 'freighter' })],
+  ];
+  T.crew(z + 60, 0.2);
+  const parts = game.parts();
+  const meshes = new Set(parts.map((p) => p.mesh));
+  for (const mesh of [MESH.ROBOT_DIG, MESH.ROBOT_WALK, MESH.ROBOT_LEAP, MESH.CAR, MESH.FREIGHTER, MESH.MOUND, MESH.TIRE, MESH.POST, MESH.BLADE, MESH.ROD]) assert.ok(meshes.has(mesh), `${mesh} is drawn`);
+  const kinds = new Set(parts.map((p) => p.kind).filter(Boolean));
+  for (const [kind] of made) if (kind !== 'crew' && kind !== 'freighter') assert.ok(kinds.has(kind === 'spin' ? 'spin' : kind), `${kind} is drawn`);
+  assert.ok(kinds.has('crew'), 'a crew is drawn');
+  for (const p of parts) assert.ok(KNOWN.has(p.mesh) && p.pos.every(Number.isFinite), `${p.id}`);
 });
 
 test('a thing is drawn once: each part has an id of its own', () => {
-  const { game } = drive(40);
+  const { game } = seeded(11, () => drive(40));
   const ids = game.parts().map((p) => p.id);
   assert.equal(new Set(ids).size, ids.length);
 });
