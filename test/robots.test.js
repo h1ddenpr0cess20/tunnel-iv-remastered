@@ -14,12 +14,12 @@ test('every robot is traffic-cone orange with the robot\'s own trim in white', (
   assert.equal(`#${trim.color.getHexString()}`, '#e9e9ec', 'the engine\'s white resin');
 });
 
-test('the strokes are baked once: a flip-book of the same 19k-vertex robot, each frame with its own pose and its shovel at its hand', () => {
+test('the strokes are baked once: a flip-book of the same 24k-vertex robot, each frame with its own pose and its shovel at its hand', () => {
   for (const [name, count] of [['dig', FRAMES.dig], ['walk', FRAMES.walk], ['leap', FRAMES.leap]]) {
     const family = lib.families[name];
     assert.equal(family.count, count);
     const [a, b] = [family.frames[0], family.frames[Math.floor(count / 2)]];
-    assert.equal(a.attributes.position.count, 19219, 'the engine robot');
+    assert.equal(a.attributes.position.count, 24102, 'the engine robot');
     assert.notEqual(a.attributes.position.array[1000], b.attributes.position.array[1000] + 1e9);
     assert.ok(a.attributes.position.array.some((v, i) => v !== b.attributes.position.array[i]), `${name}: the frames differ`);
     assert.equal(a.attributes.uv, b.attributes.uv, 'and share the rest');

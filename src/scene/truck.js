@@ -1,4 +1,4 @@
-import { across } from 'madness-engine/vehicles/parts';
+import { across } from 'madness-classics/vehicles/parts';
 import { BLADE } from '../constants.js';
 import { MESH, BLADE_YAW } from '../meshes.js';
 import { mirror, mirrorQ } from './world.js';
