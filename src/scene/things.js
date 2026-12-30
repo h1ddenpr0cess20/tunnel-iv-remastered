@@ -1,6 +1,6 @@
 import * as GFX from 'madness-engine/gfx';
-import { createElectricCar, createFreighter } from 'madness-engine/vehicles';
-import { wheelKit } from 'madness-engine/vehicles/parts';
+import { createElectricCar, createFreighter } from 'madness-classics/vehicles';
+import { wheelKit } from 'madness-classics/vehicles/parts';
 import { MESH } from '../meshes.js';
 import { mirror, mirrorQ } from './world.js';
 import { createRobots } from './robots.js';
